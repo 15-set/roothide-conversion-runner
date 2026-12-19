@@ -15,13 +15,26 @@ jobs:
       - name: Install package tools
         run: brew install dpkg
 
+      - name: Prepare RootHide Theos
+        run: |
+          set -euo pipefail
+          git clone --recursive --depth 1 https://github.com/roothide/theos "$HOME/theos"
+          echo "THEOS=$HOME/theos" >> "$GITHUB_ENV"
+
       - name: Read private input
         run: python3 Tools/private_io.py download
 
       - name: Convert package
         shell: bash
+        env:
+          TARGET_CODESIGN: codesign
+          TARGET_CODESIGN_FLAGS: --force --sign -
+          THEOS_PACKAGE_SCHEME: roothide
         run: |
           set -euo pipefail
+          make -C SupportProject clean
+          make -C SupportProject stage FINALPACKAGE=1
+
           WORK="$RUNNER_TEMP/autovpn"
           mkdir -p "$WORK"
           dpkg-deb -R input/autovpn.deb "$WORK/root"
@@ -32,32 +45,47 @@ jobs:
 
           MAIN="$WORK/root/Library/MobileSubstrate/DynamicLibraries/AutoVPN.dylib"
           PREFS="$WORK/root/Library/PreferenceBundles/AutoVPNPref.bundle/AutoVPNPref"
+          SUPPORT="$WORK/root/Library/MobileSubstrate/DynamicLibraries/AutoVPNKingSupport.dylib"
+          cp SupportProject/.theos/_/Library/MobileSubstrate/DynamicLibraries/AutoVPNKingSupport.dylib "$SUPPORT"
+          cp SupportProject/.theos/_/Library/MobileSubstrate/DynamicLibraries/AutoVPNKingSupport.plist "$WORK/root/Library/MobileSubstrate/DynamicLibraries/AutoVPNKingSupport.plist"
           : > "$WORK/codesign-verification.txt"
-          for BINARY in "$MAIN" "$PREFS"; do
+          : > "$WORK/build-inspection.txt"
+          for BINARY in "$MAIN" "$PREFS" "$SUPPORT"; do
             echo "Converting $(basename "$BINARY")"
-            lipo -info "$BINARY"
-            install_name_tool -rpath /var/jb/Library/Frameworks @loader_path/.jbroot/Library/Frameworks "$BINARY"
-            install_name_tool -rpath /var/jb/usr/lib @loader_path/.jbroot/usr/lib "$BINARY"
-            codesign --force --sign - "$BINARY"
+            lipo -info "$BINARY" | tee -a "$WORK/build-inspection.txt"
+            if [[ "$BINARY" != "$SUPPORT" ]]; then
+              install_name_tool -rpath /var/jb/Library/Frameworks @loader_path/.jbroot/Library/Frameworks "$BINARY"
+              install_name_tool -rpath /var/jb/usr/lib @loader_path/.jbroot/usr/lib "$BINARY"
+              codesign --force --sign - "$BINARY"
+            fi
             codesign --verify --verbose=2 "$BINARY" 2>&1 | tee -a "$WORK/codesign-verification.txt"
-            otool -l "$BINARY" | grep -A2 LC_RPATH
-            otool -L "$BINARY"
+            otool -l "$BINARY" | grep -A2 LC_RPATH | tee -a "$WORK/build-inspection.txt"
+            otool -L "$BINARY" | tee -a "$WORK/build-inspection.txt"
+          done
+          nm -gU "$SUPPORT" | tee -a "$WORK/build-inspection.txt"
+          for SYMBOL in _CFPreferencesCopyAppValue _CFPreferencesSetAppValue _CFPreferencesAppSynchronize _CFNotificationCenterPostNotification _MSHookMessageEx _jbroot _posix_spawn __dyld_register_func_for_add_image; do
+            nm -gU "$SUPPORT" | grep -F "$SYMBOL"
+          done
+          for SELECTOR in 'readPreferenceValue:' 'setPreferenceValue:specifier:' 'respring' 'AVPRootListController' 'com.snail.autovpnpref'; do
+            strings - "$SUPPORT" | grep -F "$SELECTOR"
           done
 
           CONTROL="$WORK/root/DEBIAN/control"
           sed -i '' \
-            -e 's/^Version:.*/Version: 1.0.8k+roothide.1/' \
+            -e 's/^Version:.*/Version: 1.0.8k+roothide.2/' \
             -e 's/^Architecture:.*/Architecture: iphoneos-arm64e/' \
+            -e 's/^Author:.*/Author: Snail King/' \
             "$CONTROL"
-          grep -E '^(Package|Version|Architecture|Depends):' "$CONTROL"
+          grep -E '^(Package|Version|Architecture|Depends|Author):' "$CONTROL"
 
           find "$WORK/root" -type d -exec chmod 0755 {} +
           find "$WORK/root" -type f -exec chmod 0644 {} +
-          chmod 0755 "$MAIN" "$PREFS"
+          chmod 0755 "$MAIN" "$PREFS" "$SUPPORT"
           mkdir -p output
-          dpkg-deb -Zgzip -b "$WORK/root" "output/AutoVPN-1.0.8k-RootHide.deb"
+          dpkg-deb -Zgzip -b "$WORK/root" "output/AutoVPN-1.0.8k-RootHide-King.deb"
           cp "$WORK/codesign-verification.txt" output/codesign-verification.txt
-          shasum -a 256 output/AutoVPN-1.0.8k-RootHide.deb
+          cp "$WORK/build-inspection.txt" output/build-inspection.txt
+          shasum -a 256 output/AutoVPN-1.0.8k-RootHide-King.deb
 
       - name: Write private outputs
         run: python3 Tools/private_io.py upload
