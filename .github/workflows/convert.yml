@@ -21,6 +21,17 @@ jobs:
           git clone --recursive --depth 1 https://github.com/roothide/theos "$HOME/theos"
           echo "THEOS=$HOME/theos" >> "$GITHUB_ENV"
 
+      - name: Test preference persistence
+        run: |
+          set -euo pipefail
+          TEST_BINARY="$RUNNER_TEMP/autovpn-preferences-test"
+          xcrun clang -fobjc-arc \
+            -framework Foundation -framework CoreFoundation \
+            -ISupportProject/Tests/stubs \
+            SupportProject/Tests/test_preferences.m \
+            -o "$TEST_BINARY"
+          "$TEST_BINARY" | tee "$RUNNER_TEMP/preference-test.txt"
+
       - name: Read private input
         run: python3 Tools/private_io.py download
 
@@ -59,7 +70,12 @@ jobs:
               codesign --force --sign - "$BINARY"
             fi
             codesign --verify --verbose=2 "$BINARY" 2>&1 | tee -a "$WORK/codesign-verification.txt"
-            otool -l "$BINARY" | grep -A2 LC_RPATH | tee -a "$WORK/build-inspection.txt"
+            if [[ "$BINARY" == "$SUPPORT" ]]; then
+              ! otool -l "$BINARY" | grep -F '/var/jb'
+              { otool -l "$BINARY" | grep -A2 LC_RPATH || true; } | tee -a "$WORK/build-inspection.txt"
+            else
+              otool -l "$BINARY" | grep -A2 LC_RPATH | tee -a "$WORK/build-inspection.txt"
+            fi
             otool -L "$BINARY" | tee -a "$WORK/build-inspection.txt"
           done
           nm -gU "$SUPPORT" | tee -a "$WORK/build-inspection.txt"
@@ -85,6 +101,7 @@ jobs:
           dpkg-deb -Zgzip -b "$WORK/root" "output/AutoVPN-1.0.8k-RootHide-King.deb"
           cp "$WORK/codesign-verification.txt" output/codesign-verification.txt
           cp "$WORK/build-inspection.txt" output/build-inspection.txt
+          cp "$RUNNER_TEMP/preference-test.txt" output/preference-test.txt
           shasum -a 256 output/AutoVPN-1.0.8k-RootHide-King.deb
 
       - name: Write private outputs
