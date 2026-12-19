@@ -1,0 +1,63 @@
+name: Private RootHide conversion
+
+on:
+  workflow_dispatch:
+
+jobs:
+  convert:
+    runs-on: macos-15
+    env:
+      GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+      PRIVATE_REPOSITORY: 15-set/autovpn-roothide-build
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install package tools
+        run: brew install dpkg
+
+      - name: Read private input
+        run: python3 Tools/private_io.py download
+
+      - name: Convert package
+        shell: bash
+        run: |
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/autovpn"
+          mkdir -p "$WORK"
+          dpkg-deb -R input/autovpn.deb "$WORK/root"
+          test -d "$WORK/root/var/jb"
+          shopt -s dotglob nullglob
+          mv "$WORK/root/var/jb/"* "$WORK/root/"
+          rmdir "$WORK/root/var/jb" "$WORK/root/var"
+
+          MAIN="$WORK/root/Library/MobileSubstrate/DynamicLibraries/AutoVPN.dylib"
+          PREFS="$WORK/root/Library/PreferenceBundles/AutoVPNPref.bundle/AutoVPNPref"
+          : > "$WORK/codesign-verification.txt"
+          for BINARY in "$MAIN" "$PREFS"; do
+            echo "Converting $(basename "$BINARY")"
+            lipo -info "$BINARY"
+            install_name_tool -rpath /var/jb/Library/Frameworks @loader_path/.jbroot/Library/Frameworks "$BINARY"
+            install_name_tool -rpath /var/jb/usr/lib @loader_path/.jbroot/usr/lib "$BINARY"
+            codesign --force --sign - "$BINARY"
+            codesign --verify --verbose=2 "$BINARY" 2>&1 | tee -a "$WORK/codesign-verification.txt"
+            otool -l "$BINARY" | grep -A2 LC_RPATH
+            otool -L "$BINARY"
+          done
+
+          CONTROL="$WORK/root/DEBIAN/control"
+          sed -i '' \
+            -e 's/^Version:.*/Version: 1.0.8k+roothide.1/' \
+            -e 's/^Architecture:.*/Architecture: iphoneos-arm64e/' \
+            "$CONTROL"
+          grep -E '^(Package|Version|Architecture|Depends):' "$CONTROL"
+
+          find "$WORK/root" -type d -exec chmod 0755 {} +
+          find "$WORK/root" -type f -exec chmod 0644 {} +
+          chmod 0755 "$MAIN" "$PREFS"
+          mkdir -p output
+          dpkg-deb -Zgzip -b "$WORK/root" "output/AutoVPN-1.0.8k-RootHide.deb"
+          cp "$WORK/codesign-verification.txt" output/codesign-verification.txt
+          shasum -a 256 output/AutoVPN-1.0.8k-RootHide.deb
+
+      - name: Write private outputs
+        run: python3 Tools/private_io.py upload
