@@ -78,9 +78,9 @@ jobs:
             fi
             otool -L "$BINARY" | tee -a "$WORK/build-inspection.txt"
           done
-          nm -gU "$SUPPORT" | tee -a "$WORK/build-inspection.txt"
+          nm -gu "$SUPPORT" | tee -a "$WORK/build-inspection.txt"
           for SYMBOL in _CFPreferencesCopyAppValue _CFPreferencesSetAppValue _CFPreferencesAppSynchronize _CFNotificationCenterPostNotification _MSHookMessageEx _jbroot _posix_spawn __dyld_register_func_for_add_image; do
-            nm -gU "$SUPPORT" | grep -F "$SYMBOL"
+            nm -gu "$SUPPORT" | grep -F "$SYMBOL"
           done
           for SELECTOR in 'readPreferenceValue:' 'setPreferenceValue:specifier:' 'respring' 'AVPRootListController' 'com.snail.autovpnpref'; do
             strings - "$SUPPORT" | grep -F "$SELECTOR"
