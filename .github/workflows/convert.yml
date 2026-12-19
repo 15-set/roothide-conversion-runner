@@ -27,6 +27,7 @@ jobs:
           TEST_BINARY="$RUNNER_TEMP/autovpn-preferences-test"
           xcrun clang -fobjc-arc \
             -framework Foundation -framework CoreFoundation \
+            -DKING_POSIX_SPAWN=KingTestPosixSpawn -DKING_WAIT_PID=KingTestWaitpid \
             -ISupportProject/Tests/stubs \
             SupportProject/Tests/test_preferences.m \
             -o "$TEST_BINARY"
