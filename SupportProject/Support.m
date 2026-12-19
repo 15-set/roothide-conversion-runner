@@ -7,6 +7,14 @@
 #import <substrate.h>
 #import <roothide.h>
 
+#ifndef KING_POSIX_SPAWN
+#define KING_POSIX_SPAWN posix_spawn
+#endif
+
+#ifndef KING_WAIT_PID
+#define KING_WAIT_PID waitpid
+#endif
+
 static NSString *const KingFallbackDomain = @"com.snail.autovpnpref";
 static BOOL KingHooksInstalled = NO;
 
@@ -89,12 +97,12 @@ static void KingSetPreference(id self, SEL _cmd, id value, id specifier) {
 
 static int KingSpawnAndWait(const char *path, char *const arguments[]) {
     pid_t process = -1;
-    int result = posix_spawn(&process, path, NULL, NULL, arguments, NULL);
+    int result = KING_POSIX_SPAWN(&process, path, NULL, NULL, arguments, NULL);
     if (result != 0) {
         return result;
     }
     int status = 0;
-    if (waitpid(process, &status, 0) < 0) {
+    if (KING_WAIT_PID(process, &status, 0) < 0) {
         return -1;
     }
     if (WIFEXITED(status) && WEXITSTATUS(status) == 0) {
