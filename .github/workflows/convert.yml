@@ -21,7 +21,7 @@ jobs:
           git clone --recursive --depth 1 https://github.com/roothide/theos "$HOME/theos"
           echo "THEOS=$HOME/theos" >> "$GITHUB_ENV"
 
-      - name: Test preference persistence
+      - name: Test RootHide respring logic
         run: |
           set -euo pipefail
           TEST_BINARY="$RUNNER_TEMP/autovpn-preferences-test"
@@ -29,9 +29,9 @@ jobs:
             -framework Foundation -framework CoreFoundation \
             -DKING_POSIX_SPAWN=KingTestPosixSpawn -DKING_WAIT_PID=KingTestWaitpid \
             -ISupportProject/Tests/stubs \
-            SupportProject/Tests/test_preferences.m \
+            SupportProject/Tests/test_respring.m \
             -o "$TEST_BINARY"
-          "$TEST_BINARY" | tee "$RUNNER_TEMP/preference-test.txt"
+          "$TEST_BINARY" | tee "$RUNNER_TEMP/logic-test.txt"
 
       - name: Read private input
         run: python3 Tools/private_io.py download
@@ -68,6 +68,9 @@ jobs:
             if [[ "$BINARY" != "$SUPPORT" ]]; then
               install_name_tool -rpath /var/jb/Library/Frameworks @loader_path/.jbroot/Library/Frameworks "$BINARY"
               install_name_tool -rpath /var/jb/usr/lib @loader_path/.jbroot/usr/lib "$BINARY"
+              if [[ "$BINARY" == "$PREFS" ]]; then
+                python3 Tools/patch_pref_paths.py "$BINARY" | tee -a "$WORK/build-inspection.txt"
+              fi
               codesign --force --sign - "$BINARY"
             fi
             codesign --verify --verbose=2 "$BINARY" 2>&1 | tee -a "$WORK/codesign-verification.txt"
@@ -80,16 +83,17 @@ jobs:
             otool -L "$BINARY" | tee -a "$WORK/build-inspection.txt"
           done
           nm -gu "$SUPPORT" | tee -a "$WORK/build-inspection.txt"
-          for SYMBOL in _CFPreferencesCopyAppValue _CFPreferencesSetAppValue _CFPreferencesAppSynchronize _CFNotificationCenterPostNotification _MSHookMessageEx _jbroot _posix_spawn __dyld_register_func_for_add_image; do
+          for SYMBOL in _MSHookMessageEx _jbroot _posix_spawn __dyld_register_func_for_add_image _NSBundleDidLoadNotification _dispatch_after _os_unfair_lock_lock; do
             nm -gu "$SUPPORT" | grep -F "$SYMBOL"
           done
-          for SELECTOR in 'readPreferenceValue:' 'setPreferenceValue:specifier:' 'respring' 'AVPRootListController' 'com.snail.autovpnpref'; do
+          for SELECTOR in 'respring' 'AVPRootListController'; do
             strings - "$SUPPORT" | grep -F "$SELECTOR"
           done
+          ! strings - "$SUPPORT" | grep -E 'CFPreferences|readPreferenceValue:|setPreferenceValue:specifier:'
 
           CONTROL="$WORK/root/DEBIAN/control"
           sed -i '' \
-            -e 's/^Version:.*/Version: 1.0.8k+roothide.2/' \
+            -e 's/^Version:.*/Version: 1.0.8k+roothide.3/' \
             -e 's/^Architecture:.*/Architecture: iphoneos-arm64e/' \
             -e 's/^Author:.*/Author: Snail King/' \
             "$CONTROL"
@@ -99,11 +103,11 @@ jobs:
           find "$WORK/root" -type f -exec chmod 0644 {} +
           chmod 0755 "$MAIN" "$PREFS" "$SUPPORT"
           mkdir -p output
-          dpkg-deb -Zgzip -b "$WORK/root" "output/AutoVPN-1.0.8k-RootHide-King.deb"
+          dpkg-deb -Zgzip -b "$WORK/root" "output/AutoVPN-1.0.8k-RootHide-King-r3.deb"
           cp "$WORK/codesign-verification.txt" output/codesign-verification.txt
           cp "$WORK/build-inspection.txt" output/build-inspection.txt
-          cp "$RUNNER_TEMP/preference-test.txt" output/preference-test.txt
-          shasum -a 256 output/AutoVPN-1.0.8k-RootHide-King.deb
+          cp "$RUNNER_TEMP/logic-test.txt" output/logic-test.txt
+          shasum -a 256 output/AutoVPN-1.0.8k-RootHide-King-r3.deb
 
       - name: Write private outputs
         run: python3 Tools/private_io.py upload
